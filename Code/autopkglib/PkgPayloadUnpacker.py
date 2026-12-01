@@ -20,7 +20,7 @@ import os
 import shutil
 import subprocess
 
-from autopkglib import Processor, ProcessorError
+from autopkglib import Processor, ProcessorError, is_mac
 
 __all__ = ["PkgPayloadUnpacker"]
 
@@ -69,6 +69,22 @@ class PkgPayloadUnpacker(Processor):
                         os.unlink(path)
                 except OSError as err:
                     raise ProcessorError(f"Can't remove {path}: {err.strerror}")
+
+        if not is_mac():
+            # No ditto or aa here: read the (pbzx/gzip/bzip2/xz-wrapped) cpio archive directly.
+            from autopkglib.linuxpkgtools import PayloadError, extract_payload
+
+            try:
+                extract_payload(
+                    self.env["pkg_payload_path"], self.env["destination_path"]
+                )
+            except (OSError, PayloadError, ValueError) as err:
+                raise ProcessorError(str(err)) from err
+            self.output(
+                f"Unpacked {self.env['pkg_payload_path']} to "
+                f"{self.env['destination_path']}"
+            )
+            return
 
         # set an error string when ditto or aa fail
         ditto_error = ""
