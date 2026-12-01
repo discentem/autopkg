@@ -211,17 +211,36 @@ class CodeSignatureVerifier(DmgMounter):
         self.codesign_returncode = proc.returncode
         return proc.returncode == 0
 
+    def check_signature_without_pkgutil(self, path):
+        """Verify a flat installer package where pkgutil is missing, using
+        `rcodesign verify-strict`. Returns (valid, authority names) like
+        pkgutil_check_signature."""
+        if os.path.splitext(path)[1] != ".pkg":
+            raise ProcessorError(
+                "Only flat .pkg installer signatures can be verified on this "
+                "platform (not .mpkg/.xip)."
+            )
+        from autopkglib.linuxpkgtools.strictverify import strict_verify
+
+        result = strict_verify(path)
+        for line in result.findings:
+            self.output(line)
+        if not result.valid or result.kind != "pkg":
+            self.output(
+                f"Signature check failed: {result.reason or 'not an installer package'}"
+            )
+            return False, []
+        for index, name in enumerate(result.chain, start=1):
+            self.output(f"    {index}. {name}")
+        return True, result.chain
+
     def pkgutil_check_signature(self, path):
         """
         Runs 'pkgutil --check-signature <path>'. Returns a tuple with boolean
         pkgutil exit status and a list of found certificate authority names
         """
         if sys.platform != "darwin":
-            raise ProcessorError(
-                "Installer package signature verification is only supported "
-                "on macOS. The 'pkgutil' utility is not available on this "
-                "platform."
-            )
+            return self.check_signature_without_pkgutil(path)
 
         process = ["/usr/sbin/pkgutil", "--check-signature", path]
 
@@ -255,6 +274,13 @@ class CodeSignatureVerifier(DmgMounter):
     def process_code_signature(self, path):
         """Verifies the code signature for a path"""
         self.output("Verifying code signature...")
+
+        if sys.platform != "darwin":
+            raise ProcessorError(
+                "Verifying the signature of an application or other code bundle is "
+                "not supported on this platform. Only flat .pkg installer packages "
+                "can be verified here."
+            )
 
         if "requirements" in self.env:
             raise ProcessorError("Use 'requirement' instead of 'requirements'.")
@@ -428,12 +454,6 @@ class CodeSignatureVerifier(DmgMounter):
                 "WARNING: Code signature verification disabled for this recipe run."
             )
             return
-        if sys.platform != "darwin":
-            raise ProcessorError(
-                "Code signature verification is only supported on macOS. "
-                "The 'codesign' and 'pkgutil' utilities are not available "
-                "on this platform."
-            )
 
         # Validate argument types before doing any work.
         requirement = self.env.get("requirement")
@@ -487,8 +507,9 @@ class CodeSignatureVerifier(DmgMounter):
                     f"globbed '{input_path}'."
                 )
 
-            # Get current Darwin kernel version
-            darwin_version = os.uname()[2]
+            # Get current Darwin kernel version (off macOS the kernel version is
+            # not a Darwin one, and there is no limit on what can be verified)
+            darwin_version = os.uname()[2] if sys.platform == "darwin" else "99.0.0"
 
             # Get the input file extension and use pkgutil
             # for .pkg, .mpkg and .xip files.

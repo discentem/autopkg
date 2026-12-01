@@ -16,6 +16,7 @@
 
 import os
 import sys
+import types
 import unittest
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
@@ -44,27 +45,22 @@ class TestCodeSignatureVerifierCommon(unittest.TestCase):
             "WARNING: Code signature verification disabled for this recipe run."
         )
 
-    def test_main_fails_closed_on_non_macos(self):
-        """Verification requires macOS tools for both app and installer paths."""
+    def test_main_verifies_an_installer_package_off_macos(self):
+        """Off macOS an installer package is verified by rcodesign, not refused outright."""
         processor = CodeSignatureVerifier()
-        processor.env = {
-            "input_path": "/path/to/test.pkg",
-        }
+        processor.env = {"input_path": "/path/to/test.pkg"}
 
         module = sys.modules[CodeSignatureVerifier.__module__]
         with (
             patch.object(module.sys, "platform", "linux"),
             patch.object(module.os, "uname", create=True) as mock_uname,
+            patch.object(module, "glob", return_value=["/path/to/test.pkg"]),
             patch.object(processor, "process_installer_package") as mock_process,
         ):
-            with self.assertRaisesRegex(
-                ProcessorError,
-                "Code signature verification is only supported on macOS",
-            ):
-                processor.main()
+            processor.main()
 
         mock_uname.assert_not_called()
-        mock_process.assert_not_called()
+        mock_process.assert_called_once_with("/path/to/test.pkg")
 
     def test_main_rejects_non_string_requirement(self):
         """A non-string requirement should raise before any work."""
@@ -926,6 +922,73 @@ class TestCodeSignatureVerifier(unittest.TestCase):
 
         mock_output.assert_any_call("some stdout output")
         mock_output.assert_any_call("some stderr output")
+
+
+def _strict_verify_returning(**fields):
+    """Patch strict_verify to return a fixed result, so the processor logic is tested without rcodesign."""
+    result = types.SimpleNamespace(
+        valid=True,
+        kind="pkg",
+        chain=[],
+        findings=[],
+        reason="",
+        identifier="id",
+        team_id="T",
+    )
+    result.__dict__.update(fields)
+    return patch(
+        "autopkglib.linuxpkgtools.strictverify.strict_verify",
+        lambda path, requirement=None: result,
+    )
+
+
+class TestCodeSignatureVerifierWithoutMacTools(unittest.TestCase):
+    """Off macOS an installer package is verified with `rcodesign verify-strict`, and anything else is refused."""
+
+    def setUp(self):
+        self.processor = CodeSignatureVerifier()
+        self.processor.env = {}
+        module = sys.modules[CodeSignatureVerifier.__module__]
+        patcher = patch.object(module.sys, "platform", "linux")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        out = patch.object(self.processor, "output")
+        out.start()
+        self.addCleanup(out.stop)
+
+    def test_a_valid_installer_package_returns_its_chain(self):
+        with _strict_verify_returning(
+            chain=["Developer ID Installer: Example (TEAM)", "Apple Root CA"]
+        ):
+            valid, chain = self.processor.pkgutil_check_signature("/p/test.pkg")
+        self.assertTrue(valid)
+        self.assertEqual(chain[0], "Developer ID Installer: Example (TEAM)")
+
+    def test_an_invalid_installer_package_is_reported_not_raised(self):
+        with _strict_verify_returning(valid=False, reason="signature does not verify"):
+            self.assertEqual(
+                self.processor.pkgutil_check_signature("/p/test.pkg"), (False, [])
+            )
+
+    def test_a_result_that_is_not_a_package_is_not_accepted_as_one(self):
+        with _strict_verify_returning(valid=True, kind="bundle"):
+            self.assertEqual(
+                self.processor.pkgutil_check_signature("/p/test.pkg"), (False, [])
+            )
+
+    def test_only_flat_packages_can_be_verified(self):
+        with self.assertRaisesRegex(ProcessorError, "Only flat .pkg"):
+            self.processor.pkgutil_check_signature("/p/test.mpkg")
+
+    def test_an_application_is_refused_with_a_clear_message_not_run_through_codesign(
+        self,
+    ):
+        with patch("subprocess.Popen") as popen:
+            with self.assertRaisesRegex(
+                ProcessorError, "not supported on this platform"
+            ):
+                self.processor.process_code_signature("/p/Test.app")
+        popen.assert_not_called()
 
 
 if __name__ == "__main__":
