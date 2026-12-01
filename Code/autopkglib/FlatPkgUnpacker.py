@@ -76,10 +76,27 @@ class FlatPkgUnpacker(DmgMounter):
     def unpack_flat_pkg(self) -> None:
         """Unpacks a flat package using either xar or pkgutil"""
         if not is_mac():
-            raise ProcessorError(
-                "Flat package unpacking is only supported on macOS. "
-                "The 'pkgutil' and 'xar' utilities are not available on this platform."
+            # No pkgutil or xar here: read the xar archive directly.
+            from autopkglib.linuxpkgtools import (
+                PayloadError,
+                XarError,
+                expand_flat_pkg,
             )
+
+            try:
+                expand_flat_pkg(
+                    self.source_path,
+                    self.env["destination_path"],
+                    skip_payload=bool(self.env.get("skip_payload")),
+                    # pkgutil --expand always replaces its destination
+                    purge=bool(self.env.get("purge_destination"))
+                    or not self.env.get("skip_payload"),
+                )
+            except (OSError, XarError, PayloadError, ValueError) as err:
+                raise ProcessorError(
+                    f"extraction of {self.env['flat_pkg_path']} failed: {err}"
+                ) from err
+            return
 
         # Create the directory if needed.
         if not os.path.exists(self.env["destination_path"]):

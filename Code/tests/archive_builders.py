@@ -16,10 +16,13 @@
 
 """Builders for small archives (cpio, pbzx) so the linuxpkgtools tests need no binary fixtures."""
 
+import hashlib
 import io
 import lzma
 import stat
 import struct
+import xml.etree.ElementTree as ET
+import zlib
 
 
 def newc(entries):
@@ -92,3 +95,64 @@ def payload_cpio():
             ("./Applications/link", stat.S_IFLNK | 0o777, b"Foo.app/run"),
         ]
     )
+
+
+def xar(tree, enc="gzip", bad_checksum=False, reverse_toc=False):
+    """tree: nested dict name -> bytes | dict | ('link', target)"""
+    heap = io.BytesIO()
+    counter = [0]
+
+    def build(parent, d):
+        for name, v in d.items():
+            counter[0] += 1
+            f = ET.SubElement(parent, "file", id=str(counter[0]))
+            ET.SubElement(f, "name").text = name
+            if isinstance(v, dict):
+                ET.SubElement(f, "type").text = "directory"
+                ET.SubElement(f, "mode").text = "0755"
+                build(f, v)
+            elif isinstance(v, tuple):
+                ET.SubElement(f, "type").text = "symlink"
+                ET.SubElement(f, "link").text = v[1]
+            else:
+                ET.SubElement(f, "type").text = "file"
+                ET.SubElement(f, "mode").text = "0644"
+                body = zlib.compress(v) if enc == "gzip" else v
+                data = ET.SubElement(f, "data")
+                ET.SubElement(data, "length").text = str(len(body))
+                ET.SubElement(data, "offset").text = str(heap.tell())
+                ET.SubElement(data, "size").text = str(len(v))
+                ET.SubElement(
+                    data,
+                    "encoding",
+                    style=(
+                        "application/x-gzip"
+                        if enc == "gzip"
+                        else "application/octet-stream"
+                    ),
+                )
+                x = hashlib.sha1(v).hexdigest()
+                ET.SubElement(data, "extracted-checksum", style="sha1").text = (
+                    ("0" * 40) if bad_checksum else x
+                )
+                ET.SubElement(data, "archived-checksum", style="sha1").text = (
+                    hashlib.sha1(body).hexdigest()
+                )
+                heap.write(body)
+
+    root = ET.Element("xar")
+    toc = ET.SubElement(root, "toc")
+    build(toc, tree)
+    if (
+        reverse_toc
+    ):  # productbuild stores the <file> elements of a product archive in reverse; ids stay as they were
+        for parent in list(toc.iter()):
+            files = parent.findall("file")
+            for f in files:
+                parent.remove(f)
+            for f in reversed(files):
+                parent.append(f)
+    toc_xml = ET.tostring(root)
+    comp = zlib.compress(toc_xml)
+    hdr = struct.pack(">4sHHQQI", b"xar!", 28, 1, len(comp), len(toc_xml), 1)
+    return hdr + comp + heap.getvalue()
