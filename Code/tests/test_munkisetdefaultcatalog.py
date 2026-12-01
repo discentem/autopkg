@@ -18,6 +18,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
+from autopkglib import ProcessorError
 from autopkglib.MunkiSetDefaultCatalog import MunkiSetDefaultCatalog
 
 _MunkiSetDefaultCatalog_mod = sys.modules[MunkiSetDefaultCatalog.__module__]
@@ -112,6 +113,25 @@ class TestMunkiSetDefaultCatalog(unittest.TestCase):
             "No default catalogs found, nothing changed"
         )
         self.assertNotIn("catalogs", self.processor.env["pkginfo"])
+
+
+class TestWithoutMacPreferences(unittest.TestCase):
+    """Where Foundation cannot be imported, the default catalog cannot be read."""
+
+    def test_missing_preferences_fail_instead_of_being_ignored(self):
+        try:
+            import Foundation  # noqa: F401
+        except ImportError:
+            pass
+        else:
+            self.skipTest("Foundation is available: the real preference reader is used")
+        processor = MunkiSetDefaultCatalog()
+        processor.env = {"pkginfo": {"catalogs": ["testing"]}}
+
+        with self.assertRaisesRegex(ProcessorError, "default_catalog"):
+            processor.main()
+        # nothing was changed on the way out
+        self.assertEqual(processor.env["pkginfo"], {"catalogs": ["testing"]})
 
 
 if __name__ == "__main__":

@@ -24,6 +24,10 @@ from unittest.mock import patch
 from autopkglib import ProcessorError
 from autopkglib.DmgMounter import DmgMounter
 
+# autopkglib exposes the DmgMounter class under the module's name, so a dotted patch() target such as
+# "autopkglib.DmgMounter.is_mac" resolves to the class on Python 3.10. Patch the module object instead.
+_DmgMounter_mod = sys.modules[DmgMounter.__module__]
+
 
 class TestDmgMounterPathConfinement(unittest.TestCase):
     def setUp(self):
@@ -121,3 +125,50 @@ class TestDmgMounterPathConfinement(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestDmgMounterGlobCi(unittest.TestCase):
+    """macOS volumes are case-insensitive and recipes rely on it; elsewhere a miss is retried ignoring case."""
+
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmpdir)
+        self.processor = DmgMounter()
+
+    def _touch(self, *parts):
+        path = os.path.join(self.tmpdir, *parts)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(path, "w").close()
+        return path
+
+    def test_glob_ci_on_macos_is_plain_glob(self):
+        with (
+            patch.object(_DmgMounter_mod, "is_mac", return_value=True),
+            patch("glob.glob", return_value=["x"]) as g,
+        ):
+            self.assertEqual(self.processor.glob_ci("/m/*", recursive=True), ["x"])
+        g.assert_called_once_with("/m/*", recursive=True)
+
+    @patch.object(_DmgMounter_mod, "is_mac", return_value=False)
+    def test_glob_ci_off_macos_finds_a_name_that_differs_in_case(self, _):
+        wanted = self._touch("Test.app", "Contents", "Info.plist")
+        pattern = os.path.join(self.tmpdir, "test.APP", "contents", "*.plist")
+        found = self.processor.glob_ci(pattern)
+        # On a case-insensitive filesystem (macOS) the plain glob already
+        # matches and returns the path as written, so compare ignoring case.
+        self.assertEqual([p.lower() for p in found], [wanted.lower()])
+        self.assertTrue(os.path.samefile(found[0], wanted))
+
+    @patch.object(_DmgMounter_mod, "is_mac", return_value=False)
+    def test_glob_ci_exact_case_wins_and_is_not_widened(self, _):
+        exact = self._touch("a.app", "x")
+        self._touch("A.app", "x")
+        pattern = os.path.join(self.tmpdir, "a.app", "x")
+        self.assertEqual(self.processor.glob_ci(pattern), [exact])
+
+    @patch.object(_DmgMounter_mod, "is_mac", return_value=False)
+    def test_glob_ci_off_macos_no_match_is_empty(self, _):
+        self._touch("a.app", "x")
+        self.assertEqual(
+            self.processor.glob_ci(os.path.join(self.tmpdir, "nope*.app")), []
+        )

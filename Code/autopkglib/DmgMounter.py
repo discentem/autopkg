@@ -16,6 +16,7 @@
 
 """See docstring for DmgMounter class"""
 
+import fnmatch
 import glob
 import os
 import plistlib
@@ -25,6 +26,35 @@ import sys
 from autopkglib import Processor, ProcessorError, is_mac, is_path_under, log, log_err
 
 __all__ = ["DmgMounter"]
+
+
+def _glob_case_insensitive(pattern):
+    """Match `pattern` against the filesystem ignoring case, one path
+    component at a time. Literal components are looked up by name; components
+    with wildcards are matched against the directory's entries."""
+    parts = [p for p in pattern.split(os.sep) if p]
+    current = [os.sep if pattern.startswith(os.sep) else ""]
+    for part in parts:
+        found = []
+        for base in current:
+            if not any(c in part for c in "*?["):
+                literal = os.path.join(base, part)
+                if os.path.lexists(literal):
+                    found.append(literal)
+                    continue
+            try:
+                names = os.listdir(base or ".")
+            except OSError:
+                continue
+            found.extend(
+                os.path.join(base, name)
+                for name in names
+                if fnmatch.fnmatchcase(name.lower(), part.lower())
+            )
+        current = found
+        if not current:
+            return []
+    return sorted(current)
 
 
 class DmgMounter(Processor):
@@ -79,10 +109,19 @@ class DmgMounter(Processor):
                     f"DMG path '{path}' resolves outside the mounted image."
                 )
 
+    def glob_ci(self, pattern, recursive=False):
+        """glob.glob; on non-macOS, a case-insensitive match when the exact
+        case finds nothing (macOS volumes are case-insensitive by default, and
+        recipes rely on it)."""
+        matches = glob.glob(pattern, recursive=recursive)
+        if matches or is_mac() or "**" in pattern:
+            return matches
+        return _glob_case_insensitive(pattern)
+
     def glob_paths_in_mount(self, mount_point, dmg_source_path, recursive=False):
         """Glob a DMG-relative path and ensure all matches stay in mount_point."""
         mounted_path = self.path_in_mount(mount_point, dmg_source_path)
-        matches = glob.glob(mounted_path, recursive=recursive)
+        matches = self.glob_ci(mounted_path, recursive=recursive)
         self.validate_paths_in_mount(mount_point, matches)
         return mounted_path, matches
 

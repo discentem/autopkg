@@ -47,6 +47,22 @@ class TestMunkiInfoCreator(unittest.TestCase):
 
         self.assertEqual(self.processor.env["munki_info"]["name"], "Test")
 
+    def test_pkg_is_copied_to_private_tmp_only_where_that_exists(self):
+        """installer -query wants a local copy; /private/tmp exists on macOS only."""
+        pkginfo = plistlib.dumps({"name": "Test", "version": "1.0"})
+        self.processor.env = {"pkg_path": "/munki/repo/pkgs/Test.pkg"}
+        for exists, expected_dir in ((True, "/private/tmp"), (False, None)):
+            with (
+                self._mock_makepkginfo(pkginfo),
+                patch("os.path.isdir", return_value=exists),
+                patch("tempfile.mkdtemp", return_value="/tmp/x") as mkdtemp,
+                patch("shutil.copyfile"),
+                patch("shutil.rmtree"),
+                patch.object(self.processor, "output"),
+            ):
+                self.processor.main()
+            self.assertEqual(mkdtemp.call_args.kwargs["dir"], expected_dir)
+
     def test_unparseable_output_raises_processor_error(self):
         """Malformed makepkginfo output should raise ProcessorError."""
         with self._mock_makepkginfo(b"not a plist at all"):

@@ -16,7 +16,6 @@
 
 """See docstring for PkgCopier class"""
 
-import glob
 import os.path
 
 from autopkglib import ProcessorError
@@ -73,7 +72,7 @@ class PkgCopier(Copier):
                 # Straight copy from file system.
                 source_pkg = self.env["source_pkg"]
                 # Process the path for globs
-                matches = glob.glob(source_pkg)
+                matches = self.glob_ci(source_pkg)
             if len(matches) == 0:
                 raise ProcessorError(
                     f"Error processing path '{source_pkg}' with glob. "

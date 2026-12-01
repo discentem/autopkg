@@ -357,6 +357,26 @@ class TestMunkiInstallsItemsCreator(unittest.TestCase):
         installs = self.processor.env["additional_pkginfo"]["installs"]
         self.assertEqual(installs[0]["version_comparison_key"], "CFBundleVersion")
 
+    @unittest.skipIf(HAS_FOUNDATION, "only meaningful where Foundation is missing")
+    def test_version_comparison_key_dict_without_foundation(self):
+        """Where Foundation cannot be imported a plain dict works: the module
+        must still define NSDictionary for its isinstance check."""
+        self.processor.env["version_comparison_key"] = {
+            "/Applications/TestApp.app": "CFBundleShortVersionString"
+        }
+
+        mock_output = self._create_sample_makepkginfo_output()
+        mock_proc = self._create_mock_process(returncode=0, stdout=mock_output)
+
+        with patch("subprocess.Popen", return_value=mock_proc):
+            with patch.object(self.processor, "output"):
+                self.processor.create_installs_items()
+
+        installs = self.processor.env["additional_pkginfo"]["installs"]
+        self.assertEqual(
+            installs[0]["version_comparison_key"], "CFBundleShortVersionString"
+        )
+
     @unittest.skipUnless(HAS_FOUNDATION, "Foundation not available")
     def test_version_comparison_key_dict(self):
         """Test setting version_comparison_key as dictionary for specific paths."""

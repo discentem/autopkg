@@ -16,7 +16,6 @@
 
 """See docstring for Copier class"""
 
-import glob
 import os.path
 import shutil
 
@@ -95,7 +94,7 @@ class Copier(DmgMounter):
                 )
             else:
                 # process path with glob.glob
-                matches = glob.glob(source_path, recursive=True)
+                matches = self.glob_ci(source_path, recursive=True)
             if len(matches) == 0:
                 raise ProcessorError(
                     f"Error processing path '{source_path}' with glob. "

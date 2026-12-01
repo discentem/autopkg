@@ -19,7 +19,7 @@
 import os.path
 from glob import glob
 
-from autopkglib import ProcessorError
+from autopkglib import ProcessorError, is_mac
 from autopkglib.DmgMounter import DmgMounter
 
 __all__ = ["FileFinder"]
@@ -58,6 +58,10 @@ class FileFinder(DmgMounter):
         file is returned"""
 
         glob_matches = glob(pattern, recursive=True)
+        if not glob_matches and not is_mac():
+            # a macOS volume is case-insensitive and would have matched;
+            # emulate that where it is not
+            glob_matches = self.glob_ci(pattern, recursive=True)
 
         if len(glob_matches) < 1:
             raise ProcessorError("No matching filename found")

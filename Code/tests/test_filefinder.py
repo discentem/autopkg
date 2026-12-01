@@ -115,5 +115,37 @@ class TestFileFinder(unittest.TestCase):
                 self.processor.main()
 
 
+class TestFileFinderCaseInsensitiveRetry(unittest.TestCase):
+    """macOS volumes are case-insensitive. Elsewhere a miss is retried case-insensitively, but only after the exact
+    pattern found nothing."""
+
+    def setUp(self):
+        self.processor = FileFinder()
+
+    @patch.object(_FileFinder_mod, "is_mac", return_value=False)
+    @patch.object(_FileFinder_mod, "glob", return_value=[])
+    def test_off_macos_a_miss_is_retried_case_insensitively(self, _glob, _is_mac):
+        with patch.object(
+            self.processor, "glob_ci", return_value=["/m/Foo.app"]
+        ) as glob_ci:
+            self.assertEqual(self.processor.globfind("/m/foo.app"), "/m/Foo.app")
+        glob_ci.assert_called_once_with("/m/foo.app", recursive=True)
+
+    @patch.object(_FileFinder_mod, "is_mac", return_value=False)
+    @patch.object(_FileFinder_mod, "glob", return_value=["/m/exact.app"])
+    def test_an_exact_match_is_never_second_guessed(self, _glob, _is_mac):
+        with patch.object(self.processor, "glob_ci") as glob_ci:
+            self.assertEqual(self.processor.globfind("/m/exact.app"), "/m/exact.app")
+        glob_ci.assert_not_called()
+
+    @patch.object(_FileFinder_mod, "is_mac", return_value=True)
+    @patch.object(_FileFinder_mod, "glob", return_value=[])
+    def test_on_macos_there_is_no_retry(self, _glob, _is_mac):
+        with patch.object(self.processor, "glob_ci") as glob_ci:
+            with self.assertRaisesRegex(ProcessorError, "No matching filename found"):
+                self.processor.globfind("/m/foo.app")
+        glob_ci.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

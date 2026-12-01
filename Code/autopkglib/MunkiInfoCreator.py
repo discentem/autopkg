@@ -63,7 +63,10 @@ class MunkiInfoCreator(Processor):
             # (which is called by makepkginfo) doesn't work on network drives.
             if self.env["pkg_path"].endswith("pkg"):
                 # Create temporary directory.
-                temp_path = tempfile.mkdtemp(prefix="autopkg", dir="/private/tmp")
+                temp_path = tempfile.mkdtemp(
+                    prefix="autopkg",
+                    dir="/private/tmp" if os.path.isdir("/private/tmp") else None,
+                )
 
                 # Copy the pkg there
                 pkg_for_makepkginfo = os.path.join(

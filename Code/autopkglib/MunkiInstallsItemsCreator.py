@@ -19,12 +19,7 @@
 import plistlib
 import subprocess
 
-from autopkglib import APLooseVersion, Processor, ProcessorError, log_err
-
-try:
-    from Foundation import NSDictionary
-except ImportError:
-    log_err("WARNING: Failed 'from Foundation import NSDictionary' in " + __name__)
+from autopkglib import APLooseVersion, NSDictionary, Processor, ProcessorError
 
 __all__ = ["MunkiInstallsItemsCreator"]
 
