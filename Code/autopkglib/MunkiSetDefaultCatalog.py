@@ -17,7 +17,7 @@
 
 """See docstring for MunkiSetDefaultCatalog class"""
 
-from autopkglib import Processor, log
+from autopkglib import Processor, ProcessorError, log
 
 try:
     from Foundation import CFPreferencesCopyAppValue
@@ -26,6 +26,15 @@ except ImportError:
         "WARNING: Failed 'from Foundation import CFPreferencesCopyAppValue' "
         "in " + __name__
     )
+
+    def CFPreferencesCopyAppValue(key, app_id):
+        # No macOS preferences here, so munkiimport's default_catalog cannot be
+        # read. Fail rather than quietly keep the pkginfo's own catalogs.
+        raise ProcessorError(
+            f"cannot read the {key!r} preference of {app_id}: macOS preferences "
+            "are not available on this platform"
+        )
+
 
 __all__ = ["MunkiSetDefaultCatalog"]
 
