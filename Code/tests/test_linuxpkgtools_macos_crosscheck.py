@@ -21,7 +21,7 @@ import subprocess
 import tempfile
 import unittest
 
-from autopkglib.linuxpkgtools import extract_payload
+from autopkglib.linuxpkgtools import expand_flat_pkg, extract_payload
 from macos_crosscheck import build_pkg, make_root, needs_macos, snapshot
 
 
@@ -45,6 +45,31 @@ class TestPayloadMatchesDitto(unittest.TestCase):
             expected = snapshot(by_ditto)
             self.assertIn("Applications/Foo.app/Contents/MacOS/Foo", expected)
             self.assertEqual(snapshot(by_us), expected)
+
+
+@needs_macos
+class TestFlatPkgMatchesPkgutil(unittest.TestCase):
+    def test_expand_flat_pkg_matches_pkgutil_expand(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = os.path.join(tmp, "root")
+            make_root(root)
+            pkg = os.path.join(tmp, "foo.pkg")
+            build_pkg(root, pkg)
+
+            by_pkgutil = os.path.join(tmp, "pkgutil")
+            subprocess.run(["pkgutil", "--expand", pkg, by_pkgutil], check=True)
+            by_us = os.path.join(tmp, "ours")
+            expand_flat_pkg(pkg, by_us)
+
+            # Compare names, kinds and contents; xar does not record mode
+            # bits for every member the way a payload does.
+            def names_and_contents(top):
+                return {rel: (v[0],) + v[2:] for rel, v in snapshot(top).items()}
+
+            expected = names_and_contents(by_pkgutil)
+            self.assertIn("PackageInfo", expected)
+            self.assertIn("Payload", expected)
+            self.assertEqual(names_and_contents(by_us), expected)
 
 
 if __name__ == "__main__":
